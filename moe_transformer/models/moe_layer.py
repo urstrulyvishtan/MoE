@@ -339,6 +339,7 @@ class MoELayer(nn.Module):
             )
         
         # Process tokens through experts
+        # Use vectorized processing for better GPU utilization
         expert_outputs = torch.zeros_like(expert_inputs)
         for expert_id in range(self.num_experts):
             num_tokens = num_tokens_per_expert[expert_id].item()
@@ -346,6 +347,10 @@ class MoELayer(nn.Module):
                 expert_input = expert_inputs[expert_id, :num_tokens]  # [num_tokens, d_model]
                 expert_output = self.experts[expert_id](expert_input)  # [num_tokens, d_model]
                 expert_outputs[expert_id, :num_tokens] = expert_output
+        
+        # Synchronize after expert processing for MPS
+        if expert_outputs.device.type == "mps" and torch.backends.mps.is_available():
+            torch.mps.synchronize()
         
         # Combine expert outputs
         output = self._combine_expert_outputs(

@@ -271,12 +271,18 @@ def create_dataloader(
     Returns:
         DataLoader instance
     """
+    # For MPS, use persistent_workers to avoid reinitialization overhead
+    persistent_workers = num_workers > 0
+    prefetch_factor = 2 if num_workers > 0 else None
+    
     return DataLoader(
         dataset=dataset,
         batch_size=batch_size,
         shuffle=shuffle,
         num_workers=num_workers,
         pin_memory=False,  # MPS doesn't support pin_memory
+        persistent_workers=persistent_workers,
+        prefetch_factor=prefetch_factor,
     )
 
 

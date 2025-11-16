@@ -7,6 +7,7 @@ import sys
 import yaml
 import argparse
 import torch
+import threading
 
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,6 +16,7 @@ from moe_transformer.models import MoETransformer
 from moe_transformer.data import get_tokenizer, prepare_dataset, create_dataloader
 from moe_transformer.training import MoETrainer
 from moe_transformer.utils import get_device_and_dtype, estimate_model_size, get_memory_usage
+from moe_transformer.utils.mps_utils import enable_mps_fallback, get_mps_device_info, optimize_for_mps
 
 
 def load_config(config_path: str) -> dict:
@@ -43,6 +45,13 @@ def main():
     # Load configuration
     config = load_config(args.config)
     
+    # Enable MPS optimizations
+    if config["device"]["use_mps"]:
+        enable_mps_fallback()
+        mps_info = get_mps_device_info()
+        if mps_info:
+            print(f"MPS Device Info: {mps_info}")
+    
     # Get device and dtype
     device, dtype = get_device_and_dtype(
         use_mps=config["device"]["use_mps"],
@@ -51,6 +60,11 @@ def main():
     
     print(f"Using device: {device}, dtype: {dtype}")
     print(f"Device available: {torch.backends.mps.is_available() if hasattr(torch.backends, 'mps') else False}")
+    
+    # Set PyTorch threading for better CPU utilization
+    torch.set_num_threads(min(8, os.cpu_count() or 1))
+    torch.set_num_interop_threads(min(4, os.cpu_count() or 1))
+    print(f"PyTorch threads: {torch.get_num_threads()}, interop threads: {torch.get_num_interop_threads()}")
     
     # Get tokenizer
     tokenizer = get_tokenizer(vocab_size=config["model"]["vocab_size"])
@@ -66,19 +80,23 @@ def main():
         train_split=0.9,
     )
     
-    # Create data loaders
+    # Create data loaders with threading for efficiency
+    # Use 2-4 workers for M1 to parallelize data loading
+    num_workers = min(4, os.cpu_count() or 1)
+    print(f"Using {num_workers} workers for data loading")
+    
     train_loader = create_dataloader(
         dataset=train_dataset,
         batch_size=config["training"]["batch_size"],
         shuffle=True,
-        num_workers=0,
+        num_workers=num_workers,
     )
     
     val_loader = create_dataloader(
         dataset=val_dataset,
         batch_size=config["training"]["batch_size"],
         shuffle=False,
-        num_workers=0,
+        num_workers=num_workers,
     )
     
     # Create model
@@ -102,14 +120,33 @@ def main():
         z_loss_coef=config["moe"]["z_loss_coef"],
     )
     
+    # Move model to device and convert to dtype
+    print(f"Moving model to {device} and converting to {dtype}...")
+    model = model.to(device)
+    
+    # For MPS, we need to convert to bfloat16 manually for some layers
+    if device.type == "mps" and dtype == torch.bfloat16:
+        # Convert model to bfloat16
+        model = model.to(dtype)
+        print(f"Model converted to {dtype}")
+    
+    # Verify model is on correct device
+    first_param_device = next(model.parameters()).device
+    print(f"Model device verification: {first_param_device}")
+    # Compare device type, not full device string (mps vs mps:0)
+    if first_param_device.type != device.type:
+        raise RuntimeError(f"Model not on expected device! Expected {device.type}, got {first_param_device.type}")
+    
+    # Apply MPS optimizations if using MPS
+    if device.type == "mps":
+        print("Applying MPS optimizations...")
+        model = optimize_for_mps(model)
+    
     # Print model info
     param_counts = model.count_parameters(active_only=False)
     active_param_counts = model.count_parameters(active_only=True)
     model_size = estimate_model_size(model)
     
-    print("\n" + "="*50)
-    print("Model Information")
-    print("="*50)
     print(f"Total parameters: {param_counts['total_params']:,}")
     print(f"Trainable parameters: {param_counts['trainable_params']:,}")
     print(f"Active parameters (per forward pass): {active_param_counts['active_params']:,}")

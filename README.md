@@ -369,11 +369,11 @@ This project is provided for educational purposes.
 If you use this implementation in your research, please cite:
 
 ```
-@misc{moe_transformer_2024,
+@misc{moe_transformer_2025,
   author = {Sibi Vishtan},
   title = {Efficient Mixture of Experts Transformer},
-  year = {2024},
-  url = {https://github.com/yourusername/MoE}
+  year = {2025},
+  url = {https://github.com/urstrulyvishtan/MoE}
 }
 ```
 

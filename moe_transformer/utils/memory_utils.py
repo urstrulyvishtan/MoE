@@ -63,9 +63,13 @@ def check_memory_limit(max_memory_gb: float) -> bool:
 
 def clear_cache():
     """Clear PyTorch cache."""
-    torch.mps.empty_cache() if torch.backends.mps.is_available() else None
+    if torch.backends.mps.is_available():
+        torch.mps.empty_cache()
+        # MPS requires explicit synchronization
+        torch.mps.synchronize()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+        torch.cuda.synchronize()
 
 
 def get_device_and_dtype(use_mps: bool = True, dtype_str: str = "bfloat16"):

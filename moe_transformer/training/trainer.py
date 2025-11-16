@@ -6,13 +6,15 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, TYPE_CHECKING
 import os
 import json
 from tqdm import tqdm
 import math
 
-from ..models.transformer import MoETransformer
+if TYPE_CHECKING:
+    from ..models.transformer import MoETransformer
+
 from ..utils.metrics import compute_expert_metrics
 from ..utils.memory_utils import get_memory_usage, check_memory_limit, clear_cache, get_device_and_dtype
 
@@ -22,7 +24,7 @@ class MoETrainer:
     
     def __init__(
         self,
-        model: MoETransformer,
+        model: nn.Module,
         train_loader: DataLoader,
         val_loader: DataLoader,
         device: torch.device,
@@ -42,7 +44,31 @@ class MoETrainer:
             config: Training configuration
             log_dir: Directory for logs and checkpoints
         """
-        self.model = model.to(device)
+        # Ensure model is on device (should already be done, but verify)
+        if next(model.parameters()).device != device:
+            self.model = model.to(device)
+        else:
+            self.model = model
+        
+        # For MPS, ensure model is in eval mode initially to set up graph
+        if device.type == "mps":
+            self.model.train()  # Set to train mode
+            # Warm up MPS with a dummy forward pass
+            dummy_input = torch.zeros(1, 10, dtype=torch.long, device=device)
+            with torch.no_grad():
+                try:
+                    _ = self.model(dummy_input, return_aux_loss=False)
+                    if torch.backends.mps.is_available():
+                        torch.mps.synchronize()
+                    print("MPS warmup completed successfully")
+                except Exception as e:
+                    print(f"Warning: MPS warmup failed: {e}")
+        
+        # Convert to dtype if needed (for MPS bfloat16)
+        if device.type == "mps" and dtype == torch.bfloat16:
+            self.model = self.model.to(dtype)
+            print(f"Model converted to {dtype} for MPS")
+        
         self.train_loader = train_loader
         self.val_loader = val_loader
         self.device = device
@@ -67,8 +93,19 @@ class MoETrainer:
         
         # Mixed precision training
         self.use_amp = config["training"]["mixed_precision"]
-        if self.use_amp and dtype == torch.bfloat16:
-            self.scaler = torch.amp.GradScaler(enabled=True, device_type="cpu")
+        if self.use_amp:
+            try:
+                # Try new API for PyTorch 2.0+
+                if device.type == "mps":
+                    # MPS doesn't need scaler for bfloat16
+                    self.scaler = None
+                elif torch.cuda.is_available():
+                    self.scaler = torch.cuda.amp.GradScaler()
+                else:
+                    self.scaler = None
+            except AttributeError:
+                # Fallback for older PyTorch versions
+                self.scaler = None
         else:
             self.scaler = None
         
@@ -183,8 +220,17 @@ class MoETrainer:
         batch = batch.to(self.device)
         
         # Forward pass
-        if self.use_amp and self.scaler is not None:
-            with torch.amp.autocast(device_type=str(self.device), dtype=self.dtype):
+        if self.use_amp:
+            if self.device.type == "mps":
+                # MPS autocast
+                with torch.autocast(device_type="mps", dtype=self.dtype):
+                    logits, aux_loss_dict = self.model(batch, return_aux_loss=True)
+                    loss, loss_dict = self.compute_loss(logits, batch, aux_loss_dict)
+            elif torch.cuda.is_available() and self.scaler is not None:
+                with torch.cuda.amp.autocast():
+                    logits, aux_loss_dict = self.model(batch, return_aux_loss=True)
+                    loss, loss_dict = self.compute_loss(logits, batch, aux_loss_dict)
+            else:
                 logits, aux_loss_dict = self.model(batch, return_aux_loss=True)
                 loss, loss_dict = self.compute_loss(logits, batch, aux_loss_dict)
         else:
@@ -199,6 +245,10 @@ class MoETrainer:
             self.scaler.scale(loss).backward()
         else:
             loss.backward()
+        
+        # Synchronize for MPS
+        if self.device.type == "mps" and torch.backends.mps.is_available():
+            torch.mps.synchronize()
         
         # Gradient clipping
         if (self.current_step + 1) % self.grad_accum_steps == 0:
@@ -216,6 +266,10 @@ class MoETrainer:
                     self.config["training"]["grad_clip"]
                 )
                 self.optimizer.step()
+            
+            # Synchronize for MPS after optimizer step
+            if self.device.type == "mps" and torch.backends.mps.is_available():
+                torch.mps.synchronize()
             
             self.optimizer.zero_grad()
             
@@ -250,8 +304,17 @@ class MoETrainer:
         batch = batch.to(self.device)
         
         # Forward pass
-        if self.use_amp and self.scaler is not None:
-            with torch.amp.autocast(device_type=str(self.device), dtype=self.dtype):
+        if self.use_amp:
+            if self.device.type == "mps":
+                # MPS autocast
+                with torch.autocast(device_type="mps", dtype=self.dtype):
+                    logits, aux_loss_dict = self.model(batch, return_aux_loss=True)
+                    loss, loss_dict = self.compute_loss(logits, batch, aux_loss_dict)
+            elif torch.cuda.is_available() and self.scaler is not None:
+                with torch.cuda.amp.autocast():
+                    logits, aux_loss_dict = self.model(batch, return_aux_loss=True)
+                    loss, loss_dict = self.compute_loss(logits, batch, aux_loss_dict)
+            else:
                 logits, aux_loss_dict = self.model(batch, return_aux_loss=True)
                 loss, loss_dict = self.compute_loss(logits, batch, aux_loss_dict)
         else:

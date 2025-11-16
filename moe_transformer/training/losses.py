@@ -40,11 +40,11 @@ def load_balancing_loss(
     )
     
     # For each token, mark which experts were selected
-    batch_idx = torch.arange(batch_size, device=router_probs.device)[:, None, None]
-    seq_idx = torch.arange(seq_len, device=router_probs.device)[None, :, None]
+    batch_idx = torch.arange(batch_size, device=router_probs.device)[:, None].expand(-1, seq_len)
+    seq_idx = torch.arange(seq_len, device=router_probs.device)[None, :].expand(batch_size, -1)
     
     for k in range(expert_indices.shape[-1]):
-        expert_idx = expert_indices[:, :, k]
+        expert_idx = expert_indices[:, :, k]  # [batch_size, seq_len]
         expert_mask[batch_idx, seq_idx, expert_idx] = 1.0
     
     # Compute load per expert (fraction of tokens)

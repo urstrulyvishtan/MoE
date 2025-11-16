@@ -15,6 +15,14 @@ from .memory_utils import (
     estimate_model_size,
 )
 
+from .mps_utils import (
+    enable_mps_fallback,
+    get_mps_device_info,
+    optimize_for_mps,
+    mps_synchronize,
+    clear_mps_cache,
+)
+
 __all__ = [
     "compute_expert_utilization",
     "compute_routing_entropy",
@@ -25,5 +33,10 @@ __all__ = [
     "clear_cache",
     "get_device_and_dtype",
     "estimate_model_size",
+    "enable_mps_fallback",
+    "get_mps_device_info",
+    "optimize_for_mps",
+    "mps_synchronize",
+    "clear_mps_cache",
 ]
 
