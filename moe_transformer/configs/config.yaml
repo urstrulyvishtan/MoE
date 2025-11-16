@@ -1,0 +1,60 @@
+# Configuration for Mixture of Experts Transformer
+
+model:
+  d_model: 512
+  n_layers: 6
+  n_heads: 8
+  d_ffn: 2048
+  vocab_size: 50257
+  max_seq_len: 512
+  dropout: 0.1
+  use_bias: false
+  
+moe:
+  num_experts: 8
+  top_k: 2
+  expert_capacity_factor: 1.25
+  router_temperature: 1.0
+  router_temperature_min: 0.1
+  router_temperature_decay: 0.995
+  router_temperature_decay_steps: 100
+  aux_loss_coef: 0.01
+  z_loss_coef: 0.001
+  expert_dropout: 0.1
+  moe_layers: [2, 4, 6]  # 0-indexed layers where MoE is applied
+
+training:
+  batch_size: 4
+  gradient_accumulation_steps: 2
+  max_steps: 10000
+  eval_interval: 500
+  log_interval: 100
+  save_interval: 1000
+  learning_rate: 3.0e-4
+  weight_decay: 0.1
+  betas: [0.9, 0.95]
+  grad_clip: 1.0
+  warmup_steps: 1000
+  lr_schedule: cosine
+  mixed_precision: true
+  gradient_checkpointing: true
+  
+data:
+  dataset: "tinystories"  # or "openwebtext"
+  data_path: "./data"
+  cache_dir: "./cache"
+  
+device:
+  use_mps: true
+  dtype: bfloat16
+  
+memory:
+  max_memory_gb: 6.0
+  enable_expert_caching: true
+  checkpoint_moe_layers: true
+  
+logging:
+  log_dir: "./logs"
+  experiment_name: "moe_transformer"
+  track_expert_metrics: true
+
